@@ -5,7 +5,7 @@ from typing import Optional, List, cast, Dict, Any, TypedDict
 from ulid import ULID
 import json
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 import os
 import importlib.metadata
 
@@ -87,21 +87,22 @@ async def post_comment(target_id: str, input: CommentInput) -> CommentNote:
         CommentNote: The created comment note object, including its unique ID and metadata.
     """
     new_id = str(ULID())
-    now = datetime.utcnow().isoformat() + "Z"
+    now = datetime.now(timezone.utc)
     comment_url = f"https://slag.example.com/comments/{new_id}"
 
     note = CommentNote(
         type="Note",
         id=cast(HttpUrl, comment_url),
         content=input.content,
-        published=datetime.fromisoformat(now[:-1]),
+        published=now,
         attributedTo=input.attributedTo,
         target=cast(HttpUrl, f"https://example.com/{target_id}")
     )
 
     comment_file = COMMENTS_DIR / f"{new_id}.jsonld"
     with comment_file.open("w") as f:
-        json.dump(note.dict(), f, indent=2)
+        # Pydantic v2 automatically handles datetime serialization with Z suffix
+        json.dump(note.model_dump(mode='json'), f, indent=2)
 
     index_file = TARGETS_DIR / f"{target_id}.index.json"
     if index_file.exists():
@@ -160,9 +161,14 @@ async def edit_comment(ulid_id: str, input: CommentInput) -> CommentNote:
         comment_data = json.load(f)
 
     comment_data['content'] = input.content
-    comment_data['attributedTo'] = input.attributedTo.dict()
+    comment_data['attributedTo'] = input.attributedTo.model_dump()
 
     with comment_file.open("w") as f:
+        # Ensure datetime is in ISO format with 'Z' suffix
+        if comment_data.get('published') and isinstance(comment_data['published'], str):
+            # If it's already a string, ensure it has 'Z' suffix
+            if comment_data['published'].endswith('+00:00'):
+                comment_data['published'] = comment_data['published'].replace('+00:00', 'Z')
         json.dump(comment_data, f, indent=2)
 
     return CommentNote(**comment_data)
@@ -182,14 +188,14 @@ async def reply_to_comment(ulid_id: str, input: CommentInput) -> CommentNote:
     parent_comment = await get_comment(ulid_id)
     target_url = parent_comment.target
     new_id = str(ULID())
-    now = datetime.utcnow().isoformat() + "Z"
+    now = datetime.now(timezone.utc)
     comment_url = f"https://slag.example.com/comments/{new_id}"
 
     reply = CommentNote(
         type="Note",
         id=cast(HttpUrl, comment_url),
         content=input.content,
-        published=datetime.fromisoformat(now[:-1]),
+        published=now,
         attributedTo=input.attributedTo,
         inReplyTo=parent_comment.id,
         target=target_url
@@ -197,7 +203,8 @@ async def reply_to_comment(ulid_id: str, input: CommentInput) -> CommentNote:
 
     comment_file = COMMENTS_DIR / f"{new_id}.jsonld"
     with comment_file.open("w") as f:
-        json.dump(reply.dict(), f, indent=2)
+        # Pydantic v2 automatically handles datetime serialization with Z suffix
+        json.dump(reply.model_dump(mode='json'), f, indent=2)
 
     target_id = str(target_url).rsplit("/", 1)[-1]
     index_file = TARGETS_DIR / f"{target_id}.index.json"
@@ -245,7 +252,7 @@ async def update_flags(ulid_id: str, flags: FlagUpdate) -> dict:
         with flag_file.open() as f:
             existing_flags = json.load(f)
 
-    updated_flags = {**existing_flags, **{k: v for k, v in flags.dict().items() if v is not None}}
+    updated_flags = {**existing_flags, **{k: v for k, v in flags.model_dump().items() if v is not None}}
 
     with flag_file.open("w") as f:
         json.dump(updated_flags, f, indent=2)
