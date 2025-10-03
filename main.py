@@ -5,7 +5,7 @@ from typing import Optional, List, cast, Dict, Any, TypedDict
 from ulid import ULID
 import json
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 import os
 import importlib.metadata
 
@@ -40,6 +40,11 @@ class CommentNote(BaseModel):
     attributedTo: Actor
     inReplyTo: Optional[HttpUrl] = None
     target: HttpUrl
+
+    class Config:
+        json_encoders = {
+            datetime: lambda v: v.isoformat().replace("+00:00", "Z")
+        }
 
 class CommentInput(BaseModel):
     content: str
@@ -87,21 +92,21 @@ async def post_comment(target_id: str, input: CommentInput) -> CommentNote:
         CommentNote: The created comment note object, including its unique ID and metadata.
     """
     new_id = str(ULID())
-    now = datetime.utcnow().isoformat() + "Z"
+    now = datetime.now(timezone.utc)
     comment_url = f"https://slag.example.com/comments/{new_id}"
 
     note = CommentNote(
         type="Note",
         id=cast(HttpUrl, comment_url),
         content=input.content,
-        published=datetime.fromisoformat(now[:-1]),
+        published=now,
         attributedTo=input.attributedTo,
         target=cast(HttpUrl, f"https://example.com/{target_id}")
     )
 
     comment_file = COMMENTS_DIR / f"{new_id}.jsonld"
     with comment_file.open("w") as f:
-        json.dump(note.dict(), f, indent=2)
+        f.write(note.json(indent=2))
 
     index_file = TARGETS_DIR / f"{target_id}.index.json"
     if index_file.exists():
@@ -182,14 +187,14 @@ async def reply_to_comment(ulid_id: str, input: CommentInput) -> CommentNote:
     parent_comment = await get_comment(ulid_id)
     target_url = parent_comment.target
     new_id = str(ULID())
-    now = datetime.utcnow().isoformat() + "Z"
+    now = datetime.now(timezone.utc)
     comment_url = f"https://slag.example.com/comments/{new_id}"
 
     reply = CommentNote(
         type="Note",
         id=cast(HttpUrl, comment_url),
         content=input.content,
-        published=datetime.fromisoformat(now[:-1]),
+        published=now,
         attributedTo=input.attributedTo,
         inReplyTo=parent_comment.id,
         target=target_url
@@ -197,7 +202,7 @@ async def reply_to_comment(ulid_id: str, input: CommentInput) -> CommentNote:
 
     comment_file = COMMENTS_DIR / f"{new_id}.jsonld"
     with comment_file.open("w") as f:
-        json.dump(reply.dict(), f, indent=2)
+        f.write(reply.json(indent=2))
 
     target_id = str(target_url).rsplit("/", 1)[-1]
     index_file = TARGETS_DIR / f"{target_id}.index.json"
